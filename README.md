@@ -17,8 +17,10 @@ The Toolkit repository is private; clone access is required. The integration
 does not vendor its code into the public Calculator repository. GPUI Fast
 0.1.24 is pinned and the Linux backend carries one reviewed experimental
 patch for lifetime-bound native extensions, sourced from
-https://github.com/fakelog/gpui-fast/commit/26ff8d3f78a470cebac51f03b97b091d0f6fc6ae.
-The Toolkit revision is pinned separately.
+https://github.com/fakelog/gpui-fast/commit/36f171b05eac29a6ead24c2c81ea667fa5e9bf9d.
+The Toolkit revision is pinned separately. Native extensions bind against
+GPUI's initialized registry without a second synchronous Wayland roundtrip;
+the main event queue retains ownership of the initial configure.
 
 On Arch/Medusa, install Rust, the GPUI Linux development dependencies,
 git/curl/patch, and the usual Mesa/Vulkan runtime. Then:

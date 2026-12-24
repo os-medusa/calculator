@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p deps
-toolkit_commit=2884fc1f27cf94749cc90ff13c19ac94834a84d1
+toolkit_commit=056d580ce5c6ee69d57bcb6e3628db309e064dad
 if [[ ! -e deps/lawn-toolkit ]]; then
     git clone --no-checkout https://github.com/os-medusa/lawn-toolkit.git deps/lawn-toolkit
     git -C deps/lawn-toolkit checkout --detach "$toolkit_commit"

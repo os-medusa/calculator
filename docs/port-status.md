@@ -47,8 +47,8 @@ matched. This supplements the committed Rust regression tests.
 ## Shared architecture integration preview
 
 This branch builds against the private Toolkit revision
-`2884fc1f27cf94749cc90ff13c19ac94834a84d1` and the Linux protocol extension
-candidate `26ff8d3f78a470cebac51f03b97b091d0f6fc6ae`. Application/WindowSpec,
+`056d580ce5c6ee69d57bcb6e3628db309e064dad` and the Linux protocol extension
+candidate `36f171b05eac29a6ead24c2c81ea667fa5e9bf9d`. Application/WindowSpec,
 WindowHeader, theme, accent, fonts and menu model use Toolkit components,
 not an independently drawn app titlebar. Maximize is visible but disabled,
 as in original Calculator. One Menu tree with application and window roles
@@ -60,11 +60,14 @@ is forwarded once for a matching focused window. No alternative D-Bus
 global-menu mechanism and no compositor changes. The existing native
 advertised protocol is required; unsupported platforms show a local menu.
 
-The 21 Calculator tests pass with the patched platform; the Toolkit's
-isolated real-wire publish/will_open/ready/activated/cleanup test passes,
-and GPUI's guest-only wake/lifetime test passes. GPUI Linux Wayland suite:
-63 passed; unrelated mock D-Bus daemon test cannot bind in this cloud
-sandbox. Native panel focus, reopen, actual clipboard and packaged theme
+The previous integrated preview passed 21 Calculator tests and the GPUI
+Linux Wayland suite passed 63 tests (one environment-blocked DBus test).
+A real Cutefish A/B trace showed that native menu discovery completed but
+the first xdg_surface.configure was not dispatched; bypassing native menu
+registration restored configure. The fix reuses GPUI's initialized registry
+and binds without performing any second roundtrip. The updated Toolkit
+wire regression verifies a single registry and sync, first configure,
+will_open/ready/activated and teardown. Native panel focus, reopen, actual clipboard and packaged theme
 require live Cutefish testing. The old Bundle preview CI remains green
 for f2568f6, not this integrated build. Do not broaden sandbox bus permissions
 for appearance parity; if the private service is unavailable, use the
