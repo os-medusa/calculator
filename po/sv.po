@@ -13,7 +13,7 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: src/ui/calculatorwindow.cpp cutefish-calculator.desktop
+#: src/ui/calculatorwindow.cpp ru.medusium.lawn.Calculator.desktop
 msgid "Calculator"
 msgstr "Kalkylator"
 
@@ -57,10 +57,10 @@ msgstr "Minimera"
 msgid "A simple calculator"
 msgstr "En enkel miniräknare"
 
-#: cutefish-calculator.desktop
+#: ru.medusium.lawn.Calculator.desktop
 msgid "Perform calculations"
 msgstr "Utför beräkningar"
 
-#: cutefish-calculator.desktop
+#: ru.medusium.lawn.Calculator.desktop
 msgid "Math;Arithmetic;"
 msgstr "Matematik;Aritmetik;"

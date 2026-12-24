@@ -1,6 +1,6 @@
 msgid ""
 msgstr ""
-"Project-Id-Version: cutefish-calculator\n"
+"Project-Id-Version: ru.medusium.lawn.Calculator\n"
 "Report-Msgid-Bugs-To: https://github.com/cutefishos\n"
 "POT-Creation-Date: 2026-11-06 21:53+0800\n"
 "PO-Revision-Date: 2026-11-06 21:53+0800\n"
@@ -12,7 +12,7 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: src/ui/calculatorwindow.cpp cutefish-calculator.desktop
+#: src/ui/calculatorwindow.cpp ru.medusium.lawn.Calculator.desktop
 msgid "Calculator"
 msgstr "Calcolatrice"
 
@@ -56,10 +56,10 @@ msgstr "Riduci a icona"
 msgid "A simple calculator"
 msgstr "Una calcolatrice semplice"
 
-#: cutefish-calculator.desktop
+#: ru.medusium.lawn.Calculator.desktop
 msgid "Perform calculations"
 msgstr "Esegui calcoli"
 
-#: cutefish-calculator.desktop
+#: ru.medusium.lawn.Calculator.desktop
 msgid "Math;Arithmetic;"
 msgstr "Matematica;Aritmetica;Calcoli;Math;"

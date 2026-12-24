@@ -1,9 +1,7 @@
 name: Rust GPUI
+# The integrated build needs a private dependency; no automatic PR/push
+# builds or releases. Trigger the preview deliberately after configuring access.
 on:
-  push:
-    branches: [feature/gpui-port]
-  pull_request:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -18,6 +16,18 @@ jobs:
       CARGO_BUILD_JOBS: "4"
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout pinned Lawn Toolkit
+        uses: actions/checkout@v4
+        with:
+          repository: os-medusa/lawn-toolkit
+          ref: 056d580ce5c6ee69d57bcb6e3628db309e064dad
+          path: deps/lawn-toolkit
+          token: ${{ secrets.LAWN_TOOLKIT_READ_TOKEN }}
+          persist-credentials: false
+      - name: Prepare pinned native dependencies
+        run: scripts/prepare-native-deps.sh
       - name: Native dependencies
         run: |
           sudo apt-get update
@@ -26,7 +36,7 @@ jobs:
         run: |
           rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
           rustup override set 1.100.1
-      - run: cargo fmt --all -- --check
+      - run: cargo fmt --package lawn-calculator -- --check
       - run: cargo test --locked --no-default-features
       - run: cargo test --locked --features capture
       - run: cargo clippy --locked --all-targets --features capture -- -D warnings
@@ -37,8 +47,8 @@ jobs:
       - name: Stage native package
         run: |
           PREFIX=/usr DESTDIR="$PWD/payload" scripts/install-rust.sh
-          payload/usr/bin/cutefish-calculator --version
-          grep -q '^Name\[ru\]=Калькулятор$' payload/usr/share/applications/cutefish-calculator.desktop
+          payload/usr/bin/ru.medusium.lawn.Calculator --version
+          grep -q '^Name\[ru\]=Калькулятор$' payload/usr/share/applications/ru.medusium.lawn.Calculator.desktop
       - uses: actions/upload-artifact@v4
         with:
           name: calculator-rust-linux-x86_64
@@ -82,19 +92,19 @@ jobs:
           BUNDLE_SOURCE: ${{ steps.bundle_ref.outputs.sha }}
         run: |
           export PATH="$PWD/Bundle/target/x86_64-unknown-linux-musl/release:$PATH"
-          chmod 755 staged/payload/usr/bin/cutefish-calculator
-          bundle pack staged/payload/usr --manifest packaging/bundle.toml -o Calculator.bundle
-          bundle verify Calculator.bundle
-          bundle inspect --manifest Calculator.bundle | jq -e '.permission.required.wayland == true and .permission.required.device.dri == true'
+          chmod 755 staged/payload/usr/bin/ru.medusium.lawn.Calculator
+          bundle pack staged/payload/usr --manifest packaging/bundle.toml -o ru.medusium.lawn.Calculator.bundle
+          bundle verify ru.medusium.lawn.Calculator.bundle
+          bundle inspect --manifest ru.medusium.lawn.Calculator.bundle | jq -e '.id == "ru.medusium.lawn.Calculator" and .entrypoint == "bin/ru.medusium.lawn.Calculator" and .permission.required.wayland == true and .permission.required.device.dri == true'
           git rev-parse HEAD > source.txt
           printf '%s\n' "$BUNDLE_SOURCE" > bundle-source.txt
-          sha256sum Calculator.bundle > Calculator.bundle.sha256
+          sha256sum ru.medusium.lawn.Calculator.bundle > ru.medusium.lawn.Calculator.bundle.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: calculator-rust-bundle-preview
           path: |
-            Calculator.bundle
-            Calculator.bundle.sha256
+            ru.medusium.lawn.Calculator.bundle
+            ru.medusium.lawn.Calculator.bundle.sha256
             source.txt
             bundle-source.txt
           if-no-files-found: error

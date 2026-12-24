@@ -6,11 +6,11 @@ cd "$(dirname "$0")/.."
 prefix=${PREFIX:-/usr/local}
 dest=${DESTDIR:-}
 target=${CARGO_TARGET_DIR:-"$PWD/target"}
-cargo build --release --locked --target-dir "$target"
-bin="$target/release/cutefish-calculator"
-install -Dm755 "$bin" "$dest$prefix/bin/cutefish-calculator"
+CARGO_TARGET_DIR="$target" scripts/build-native.sh
+bin="$target/release/ru.medusium.lawn.Calculator"
+install -Dm755 "$bin" "$dest$prefix/bin/ru.medusium.lawn.Calculator"
 desktop=$(mktemp)
 trap 'rm -f "$desktop"' EXIT
 "$bin" --print-desktop-entry > "$desktop"
-install -Dm644 "$desktop" "$dest$prefix/share/applications/cutefish-calculator.desktop"
-install -Dm644 LICENSE "$dest$prefix/share/licenses/cutefish-calculator/LICENSE"
+install -Dm644 "$desktop" "$dest$prefix/share/applications/ru.medusium.lawn.Calculator.desktop"
+install -Dm644 LICENSE "$dest$prefix/share/licenses/ru.medusium.lawn.Calculator/LICENSE"

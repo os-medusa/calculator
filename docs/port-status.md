@@ -1,14 +1,15 @@
 # Rust port status
 
-Source: `64108a808b11a234a04659680d50d75433e0e6fc`. The executable remains
-`cutefish-calculator` with the original desktop file and translations.
+Source: `64108a808b11a234a04659680d50d75433e0e6fc`. The shipped executable, desktop entry and application ID are now
+`ru.medusium.lawn.Calculator`. Translation strings and original author notices
+are preserved; the former executable/desktop entry is not installed.
 
 | Original | Rust | Notes |
 |---|---|---|
 | decimal.cpp / Natural | decimal.rs | BigUint replaces the bespoke unsigned limb engine; equivalent significant-digit half-even and fixed-decimal half-away rounding. Standalone decimal exponent input bounded to ±100000 (the calculator itself only permits magnitude 10^-1000 to <10^1000). |
 | evaluator.cpp | evaluator.rs | Same grammar, order of operations, percentages, ans, byte error positions and overflow. Iterative unary signs avoid stack overflow. |
 | calculator.cpp | calculator.rs | Key rules, full precision continuation, history, copy/paste filtering, C/AC and Unicode backspace. |
-| main.cpp | main.rs | Original app ID and CLI; native GPUI Fast window. |
+| main.cpp | main.rs | Lawn app ID and CLI; native GPUI Fast window. |
 | calculatorwindow, keypad, historyview, expressionfield | view.rs | GPUI components, original SVG glyphs, two history rows, fixed 280×500 logical layout, scroll to end, keyboard and mouse. Long expressions use start ellipsis instead of clipping the leading edge exactly. |
 | colors.cpp | view.rs | Original light/dark color values, default blue accent; GPUI platform appearance. System accent, Cutefish-specific theme signals and original gradient/shadow details are not yet equivalent. |
 | Edit/Application/Window menus | view.rs | Local menu and About overlay, copy/paste, clear, minimize/hide and quit. Linux GPUI stores menus locally but does not export the Cutefish global menu. Hide currently maps to minimize. |
@@ -68,7 +69,7 @@ registration restored configure. The fix reuses GPUI's initialized registry
 and binds without performing any second roundtrip. The updated Toolkit
 wire regression verifies a single registry and sync, first configure,
 will_open/ready/activated and teardown. Native panel focus, reopen, actual clipboard and packaged theme
-require live Cutefish testing. The old Bundle preview CI remains green
+received an initial positive native smoke confirmation on Cutefish; comprehensive interaction coverage is still separate. The old Bundle preview CI remains green
 for f2568f6, not this integrated build. Do not broaden sandbox bus permissions
 for appearance parity; if the private service is unavailable, use the
 platform theme fallback. Private Toolkit source is not included here.

@@ -1,5 +1,5 @@
 [package]
-name = "cutefish-calculator"
+name = "lawn-calculator"
 version = "1.0.0"
 edition = "2024"
 license = "BSD-3-Clause"
@@ -21,7 +21,7 @@ gpui = { package = "gpui-fast", version = "=0.1.24", default-features = false, o
 gpui_platform = { package = "gpui-fast-platform", version = "=0.1.24", default-features = false, features = ["wayland", "x11"], optional = true }
 
 [[bin]]
-name = "cutefish-calculator"
+name = "lawn-calculator"
 path = "src/main.rs"
 required-features = ["gui"]
 

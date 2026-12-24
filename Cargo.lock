@@ -1233,7 +1233,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "cutefish-calculator"
+name = "lawn-calculator"
 version = "1.0.0"
 dependencies = [
  "async-channel",

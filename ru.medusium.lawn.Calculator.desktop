@@ -2,7 +2,7 @@
 Version=1.0
 Name=Calculator
 Comment=Perform calculations
-Exec=cutefish-calculator
+Exec=ru.medusium.lawn.Calculator
 Icon=accessories-calculator
 Terminal=false
 Type=Application

@@ -1,8 +1,9 @@
-# Calculator – native Lawn integration preview
+# Lawn Calculator
 
-This topic branch follows the original Cutefish architecture. The earlier
-standalone Rust port remains in `feature/gpui-port` and the stable C++ main
-and official Bundle release pipeline are unchanged.
+A Rust calculator for Lawn and Medusa OS. The original Cutefish architecture
+is retained via shared Lawn Toolkit components and native Wayland integration.
+The application ID, shipped executable, desktop entry and Bundle ID are
+`ru.medusium.lawn.Calculator`.
 
 - Shared Lawn Toolkit Application, WindowSpec, WindowHeader, Menu,
   AppearanceWatcher and original Cutefish Wayland main-menu v1 protocol.
@@ -27,12 +28,16 @@ git/curl/patch, and the usual Mesa/Vulkan runtime. Then:
 
 ```sh
 ./scripts/prepare-native-deps.sh
-cargo build --locked --release
-cargo run --locked --release
+./scripts/build-native.sh
+./target/release/ru.medusium.lawn.Calculator
 ```
 
 The prepared dependencies are ignored by Git. No system installation or
-privileged service is required. The script does not overwrite existing work.
+privileged service is required. The dependency script does not overwrite
+existing work. Rust's internal crate/target name is `lawn-calculator` because
+Cargo accepts Rust crate identifiers without dots; the build script produces
+the exact reverse-DNS executable name above. Installation and Bundle staging
+include only the new executable and desktop entry, with no legacy aliases.
 
 ## Test
 
@@ -49,7 +54,9 @@ on non-Cutefish compositors and X11. No desktop or sandbox permissions are
 broadened. The appearance service can be absent inside Bundle; standard
 platform color scheme remains the fallback.
 
-This private-dependency integration branch is not connected to the public
-release workflow. See [port status](docs/port-status.md).
+This application uses a private Toolkit dependency. The optional, manually
+started CI preview requires the repository's read-only
+`LAWN_TOOLKIT_READ_TOKEN` secret for its pinned revision. It does not publish
+a release or deploy a repository. See [port status](docs/port-status.md).
 
 BSD-3-Clause; original author notices retained.

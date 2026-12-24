@@ -1,7 +1,7 @@
 [application]
 version = 1
-id = "org.medusium.Calculator"
-entrypoint = "bin/cutefish-calculator"
+id = "ru.medusium.lawn.Calculator"
+entrypoint = "bin/ru.medusium.lawn.Calculator"
 
 [permission.required]
 wayland = true

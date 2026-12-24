@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
 // SPDX-License-Identifier: BSD-3-Clause
-use cutefish_calculator::{
+use lawn_calculator::{
     calculator::{BACKSPACE, CLEAR, Calculator},
     decimal::Decimal,
     evaluator::{Error, Evaluator},
@@ -345,4 +345,23 @@ fn decimal_rounding_comparison() {
     assert_eq!(d("0.00456").adjusted_exponent(), -3);
     assert!(d("1e3").is_integer());
     assert!(!d("0.5").is_integer());
+}
+
+#[test]
+fn lawn_application_identity_matches_package_metadata() {
+    let app = lawn_calculator::APP_ID;
+    assert_eq!(app, "ru.medusium.lawn.Calculator");
+    let desktop = include_str!("../../ru.medusium.lawn.Calculator.desktop");
+    assert!(desktop.lines().any(|line| line == format!("Exec={app}")));
+    let manifest = include_str!("../../packaging/bundle.toml");
+    assert!(
+        manifest
+            .lines()
+            .any(|line| line == format!("id = \"{app}\""))
+    );
+    assert!(
+        manifest
+            .lines()
+            .any(|line| line == format!("entrypoint = \"bin/{app}\""))
+    );
 }

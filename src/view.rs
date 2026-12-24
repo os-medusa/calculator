@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
 // SPDX-License-Identifier: BSD-3-Clause
 use crate::i18n::{locale, translate};
-use cutefish_calculator::calculator::{BACKSPACE, CLEAR, Calculator};
 use gpui::{prelude::*, *};
+use lawn_calculator::calculator::{BACKSPACE, CLEAR, Calculator};
 use lawn_toolkit::ui::{
     application::Application,
     event::CONTROL_MODIFIER,

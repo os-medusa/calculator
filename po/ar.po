@@ -13,7 +13,7 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=6; plural=n==0 ? 0 : n==1 ? 1 : n==2 ? 2 : n%100>=3 && n%100<=10 ? 3 : n%100>=11 ? 4 : 5;\n"
 
-#: src/ui/calculatorwindow.cpp cutefish-calculator.desktop
+#: src/ui/calculatorwindow.cpp ru.medusium.lawn.Calculator.desktop
 msgid "Calculator"
 msgstr "الحاسبة"
 
@@ -57,10 +57,10 @@ msgstr "تصغير"
 msgid "A simple calculator"
 msgstr "آلة حاسبة بسيطة"
 
-#: cutefish-calculator.desktop
+#: ru.medusium.lawn.Calculator.desktop
 msgid "Perform calculations"
 msgstr "إجراء العمليات الحسابية"
 
-#: cutefish-calculator.desktop
+#: ru.medusium.lawn.Calculator.desktop
 msgid "Math;Arithmetic;"
 msgstr "رياضيات;حساب;"

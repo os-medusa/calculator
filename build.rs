@@ -2,8 +2,8 @@
 use std::{env, fs, path::PathBuf};
 fn main() {
     println!("cargo:rerun-if-changed=po");
-    println!("cargo:rerun-if-changed=cutefish-calculator.desktop");
-    let mut desktop = fs::read_to_string("cutefish-calculator.desktop").unwrap();
+    println!("cargo:rerun-if-changed=ru.medusium.lawn.Calculator.desktop");
+    let mut desktop = fs::read_to_string("ru.medusium.lawn.Calculator.desktop").unwrap();
     let mut out = String::from("pub static CATALOG: &[(&str, &[(&str,&str)])] = &[\n");
     let mut files = fs::read_dir("po")
         .unwrap()
@@ -54,7 +54,7 @@ fn main() {
     }
     out.push_str("];");
     fs::write(
-        PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("calculator.desktop"),
+        PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("ru.medusium.lawn.Calculator.desktop"),
         desktop,
     )
     .unwrap();

@@ -5,6 +5,7 @@ mod system_theme;
 mod view;
 
 use gpui::{App, AppContext, WindowBackgroundAppearance};
+use lawn_calculator::APP_ID;
 use lawn_toolkit::ui::{application::Application, geometry::SizeF, window::WindowSpec};
 use view::{CalculatorView, HEIGHT, WIDTH};
 fn main() {
@@ -13,20 +14,23 @@ fn main() {
         .iter()
         .any(|a| matches!(a.as_str(), "-h" | "--help" | "-?"))
     {
-        println!("Usage: cutefish-calculator [--help | --version]\nMedusa Calculator");
+        println!("Usage: {APP_ID} [--help | --version]\nMedusa Calculator");
         return;
     }
     if args
         .iter()
         .any(|a| matches!(a.as_str(), "-v" | "--version"))
     {
-        println!("cutefish-calculator {}", env!("CARGO_PKG_VERSION"));
+        println!("{APP_ID} {}", env!("CARGO_PKG_VERSION"));
         return;
     }
     if args.as_slice() == ["--print-desktop-entry"] {
         print!(
             "{}",
-            include_str!(concat!(env!("OUT_DIR"), "/calculator.desktop"))
+            include_str!(concat!(
+                env!("OUT_DIR"),
+                "/ru.medusium.lawn.Calculator.desktop"
+            ))
         );
         return;
     }
@@ -40,9 +44,9 @@ fn main() {
         eprintln!("Unknown option: {}", args[0]);
         std::process::exit(1);
     }
-    Application::default().with_id("cutefish-calculator").run(
-        gpui_platform::application(),
-        |cx: &mut App| {
+    Application::default()
+        .with_id(APP_ID)
+        .run(gpui_platform::application(), |cx: &mut App| {
             system_theme::init(cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
@@ -73,6 +77,5 @@ fn main() {
             })
             .detach();
             cx.activate(true);
-        },
-    );
+        });
 }
