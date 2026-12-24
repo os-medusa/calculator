@@ -1,0 +1,27 @@
+[package]
+name = "cutefish-calculator"
+version = "1.0.0"
+edition = "2024"
+license = "BSD-3-Clause"
+description = "Medusa Calculator, Rust and GPUI Fast port"
+
+[features]
+default = ["gui"]
+gui = ["dep:gpui", "dep:gpui_platform"]
+capture = ["gui", "gpui/test-support", "gpui_platform/test-support"]
+
+[dependencies]
+num-bigint = "0.4"
+num-integer = "0.1"
+num-traits = "0.2"
+gpui = { package = "gpui-fast", version = "=0.1.24", default-features = false, optional = true }
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.24", default-features = false, features = ["wayland", "x11"], optional = true }
+
+[[bin]]
+name = "cutefish-calculator"
+path = "src/main.rs"
+required-features = ["gui"]
+
+[[test]]
+name = "engine"
+path = "tests/rust/engine.rs"

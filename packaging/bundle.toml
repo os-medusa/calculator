@@ -1,0 +1,8 @@
+[application]
+version = 1
+id = "org.medusium.Calculator"
+entrypoint = "bin/cutefish-calculator"
+
+[permission.required]
+wayland = true
+device.dri = true
