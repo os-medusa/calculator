@@ -1,12 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
 // SPDX-License-Identifier: BSD-3-Clause
 mod i18n;
+mod system_theme;
 mod view;
 
-use gpui::{
-    App, AppContext, Bounds, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
-    WindowOptions, px, size,
-};
+use gpui::{App, AppContext, WindowBackgroundAppearance};
+use lawn_toolkit::ui::{application::Application, geometry::SizeF, window::WindowSpec};
 use view::{CalculatorView, HEIGHT, WIDTH};
 fn main() {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
@@ -41,37 +40,39 @@ fn main() {
         eprintln!("Unknown option: {}", args[0]);
         std::process::exit(1);
     }
-    gpui_platform::application().run(|cx: &mut App| {
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
-        let bounds = Bounds::centered(None, size(px(WIDTH), px(HEIGHT)), cx);
-        let task = cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(WIDTH), px(HEIGHT))),
-                window_background: WindowBackgroundAppearance::Blurred,
-                window_decorations: Some(WindowDecorations::Client),
-                titlebar: None,
-                is_resizable: false,
-                app_id: Some("cutefish-calculator".into()),
+    Application::default().with_id("cutefish-calculator").run(
+        gpui_platform::application(),
+        |cx: &mut App| {
+            system_theme::init(cx);
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+            let size = SizeF {
+                width: WIDTH as f64,
+                height: HEIGHT as f64,
+            };
+            let task = WindowSpec {
+                title: i18n::translate(&i18n::locale(), "Calculator").into(),
+                size,
+                minimum_size: size,
+                maximum_size: size,
+                appearance: WindowBackgroundAppearance::Blurred,
                 ..Default::default()
-            },
-            |window, cx| {
-                window.set_window_title(i18n::translate(&i18n::locale(), "Calculator"));
-                cx.new(|cx| CalculatorView::new(window, cx, None))
-            },
-        );
-        cx.spawn(async move |cx: &mut gpui::AsyncApp| {
-            if let Err(e) = task.await {
-                eprintln!("Cannot open calculator: {e}");
-                cx.update(|cx| cx.quit());
             }
-        })
-        .detach();
-        cx.activate(true);
-    });
+            .show(cx, |window, cx| {
+                cx.new(|cx| CalculatorView::new(window, cx, None)).into()
+            });
+            cx.spawn(async move |cx: &mut gpui::AsyncApp| {
+                if let Err(e) = task.await {
+                    eprintln!("Cannot open calculator: {e}");
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
+            cx.activate(true);
+        },
+    );
 }

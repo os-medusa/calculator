@@ -3,7 +3,17 @@
 use crate::i18n::{locale, translate};
 use cutefish_calculator::calculator::{BACKSPACE, CLEAR, Calculator};
 use gpui::{prelude::*, *};
+use lawn_toolkit::ui::{
+    application::Application,
+    event::CONTROL_MODIFIER,
+    geometry::Color,
+    menu::{Menu as MenuModel, MenuRole},
+    theme::Theme,
+    window_header::WindowHeader,
+    window_menu::WindowMenu,
+};
 use std::collections::BTreeMap;
+use std::{cell::RefCell, rc::Rc};
 pub const WIDTH: f32 = 280.;
 const DIAMETER: f32 = WIDTH / (4. + 3. * 31. / 216. + 2. * 58. / 216.);
 const GAP: f32 = DIAMETER * 31. / 216.;
@@ -13,7 +23,6 @@ const KEYS: [&str; 20] = [
     CLEAR, "%", BACKSPACE, "÷", "7", "8", "9", "×", "4", "5", "6", "−", "1", "2", "3", "+", "00",
     "0", ".", "=",
 ];
-const ACCENT: u32 = 0x1a76ff;
 fn glyph(key: &str) -> Option<(&'static [u8], f32)> {
     Some(match key {
         BACKSPACE => (include_bytes!("../icons/backspace.svg"), 0.38),
@@ -24,12 +33,6 @@ fn glyph(key: &str) -> Option<(&'static [u8], f32)> {
         "=" => (include_bytes!("../icons/equals.svg"), 0.34),
         _ => return None,
     })
-}
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Menu {
-    App,
-    Edit,
-    Window,
 }
 #[derive(Clone, Copy)]
 enum Command {
@@ -54,19 +57,60 @@ impl Command {
         }
     }
 }
+// One logical tree for both native Wayland export and the standalone fallback.
+fn application_menu(locale: &str, tx: async_channel::Sender<Command>) -> Rc<RefCell<MenuModel>> {
+    let mut root = MenuModel::new();
+    let add = |m: &mut MenuModel, cmd: Command, key: Option<&str>| {
+        let tx = tx.clone();
+        let index = m.add_item(
+            translate(locale, cmd.message()),
+            move || {
+                let _ = tx.try_send(cmd);
+            },
+            "",
+        );
+        if let Some(key) = key {
+            m.set_item_key_equivalent(index, key, CONTROL_MODIFIER);
+        }
+    };
+    let app = root.add_submenu(translate(locale, "Calculator"));
+    app.role = MenuRole::Application;
+    add(app, Command::About, None);
+    app.add_separator();
+    add(app, Command::Hide, None);
+    app.add_separator();
+    add(app, Command::Quit, Some("q"));
+    let edit = root.add_submenu(translate(locale, "Edit"));
+    add(edit, Command::Copy, Some("c"));
+    add(edit, Command::Paste, Some("v"));
+    edit.add_separator();
+    add(edit, Command::ClearHistory, None);
+    let window = root.add_submenu(translate(locale, "Window"));
+    window.role = MenuRole::Windows;
+    add(window, Command::Minimize, None);
+    Rc::new(RefCell::new(root))
+}
 pub struct CalculatorView {
     calculator: Calculator,
+    header: Entity<WindowHeader>,
     focus: FocusHandle,
     held: BTreeMap<String, &'static str>,
     scroll: ScrollHandle,
-    menu: Option<Menu>,
+    menu: Option<usize>,
+    window_menu: WindowMenu,
     about: bool,
     locale: String,
     forced_dark: Option<bool>,
     _subscriptions: Vec<Subscription>,
+    _menu_task: Task<()>,
 }
 impl CalculatorView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>, forced_dark: Option<bool>) -> Self {
+        let header = cx.new(|cx| {
+            let mut header = WindowHeader::new(40., cx);
+            header.set_maximize_enabled(false, cx);
+            header
+        });
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let subscriptions = vec![
@@ -77,26 +121,75 @@ impl CalculatorView {
                 }
                 cx.notify();
             }),
-            cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
+            cx.observe_window_appearance(window, |s, w, cx| {
+                if s.forced_dark.is_none() {
+                    crate::system_theme::platform_changed(w.appearance(), cx);
+                }
+                cx.notify();
+            }),
         ];
+        let locale = locale();
+        let (sender, receiver) = async_channel::unbounded();
+        Application::set_main_menu_model(Some(application_menu(&locale, sender)), cx);
+        let mut window_menu = WindowMenu::new(window, cx, None);
+        if let Some(error) = window_menu.native_error() {
+            eprintln!("Native main menu unavailable: {error}");
+        }
+        {
+            let mut root = window_menu.model().borrow_mut();
+            if let Some(edit) = root.submenu_mut(1) {
+                edit.set_item_enabled(0, false);
+                edit.set_item_enabled(3, false);
+            }
+        }
+        let _ = window_menu.sync();
+        let menu_task = cx.spawn_in(window, async move |weak, cx| {
+            while let Ok(cmd) = receiver.recv().await {
+                if weak
+                    .update_in(cx, |s, w, cx| {
+                        s.window_menu.accept_activation(w);
+                        s.command(cmd, w, cx)
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
         Self {
             calculator: Calculator::default(),
+            header,
             focus,
             held: BTreeMap::new(),
             scroll: ScrollHandle::new(),
             menu: None,
+            window_menu,
             about: false,
-            locale: locale(),
+            locale,
             forced_dark,
             _subscriptions: subscriptions,
+            _menu_task: menu_task,
         }
     }
     fn tr(&self, id: &'static str) -> &'static str {
         translate(&self.locale, id)
     }
+    fn refresh_menu(&mut self) {
+        {
+            let mut root = self.window_menu.model().borrow_mut();
+            if let Some(edit) = root.submenu_mut(1) {
+                edit.set_item_enabled(0, !self.calculator.expression().is_empty());
+                edit.set_item_enabled(3, !self.calculator.history().is_empty());
+            }
+        }
+        if let Err(error) = self.window_menu.sync() {
+            eprintln!("Global menu sync: {error}");
+        }
+    }
     fn press(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let count = self.calculator.history().len();
         self.calculator.press(key);
+        self.refresh_menu();
         if count != self.calculator.history().len() {
             self.scroll.scroll_to_bottom();
         }
@@ -125,6 +218,7 @@ impl CalculatorView {
                     {
                         let _ = this.update(cx, |s, cx| {
                             s.calculator.paste(&text);
+                            s.refresh_menu();
                             cx.notify();
                         });
                     }
@@ -133,6 +227,7 @@ impl CalculatorView {
             }
             Command::ClearHistory => self.calculator.clear_history(),
         }
+        self.refresh_menu();
         cx.notify();
     }
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -189,6 +284,9 @@ impl CalculatorView {
         active: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let theme = Theme::current(cx);
+        let accent = theme.highlight;
+        let raw = |c: Color| c.argb() & 0xffffff;
         let op = matches!(key, CLEAR | BACKSPACE | "%" | "÷" | "×" | "−" | "+");
         let (base, edge, hover, pressed, text) = if key == "=" {
             if !active {
@@ -198,7 +296,21 @@ impl CalculatorView {
                     (0xb8b8b8, 0xcdcdcd, 0xb8b8b8, 0xb8b8b8, 0xffffff)
                 }
             } else {
-                (ACCENT, 0x4794ff, 0x3b87ff, 0x1466db, 0xffffff)
+                (
+                    raw(accent),
+                    raw(accent.lighter(1.2)),
+                    raw(if dark {
+                        accent.lighter(1.06)
+                    } else {
+                        accent.darker(1.05)
+                    }),
+                    raw(if dark {
+                        accent.lighter(1.14)
+                    } else {
+                        accent.darker(1.14)
+                    }),
+                    raw(theme.highlighted_text),
+                )
             }
         } else if op {
             if dark {
@@ -233,7 +345,7 @@ impl CalculatorView {
                     px(0.),
                     px(DIAMETER * if key == "=" { 0.07 } else { 0.04 }),
                     if key == "=" && active {
-                        rgba(0x1a76ff55).into()
+                        Rgba::from(accent.with_alpha(if dark { 0.30 } else { 0.35 })).into()
                     } else if dark {
                         rgba(0x00000000).into()
                     } else {
@@ -294,78 +406,40 @@ fn keypad_key(k: &Keystroke) -> Option<&'static str> {
 }
 impl Render for CalculatorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let dark = self.forced_dark.unwrap_or(matches!(
-            window.appearance(),
-            WindowAppearance::Dark | WindowAppearance::VibrantDark
-        ));
-        let bg = rgba(if dark { 0x000000f2 } else { 0xe8e8e8f2 });
-        let fg = rgb(if dark { 0xffffff } else { 0x323238 });
-        let muted = rgb(if dark { 0x888888 } else { 0x64646e });
-        let surface = rgb(if dark { 0x2c2c2d } else { 0xffffff });
-        let highlight = rgb(if dark { 0x454545 } else { 0xe7e7e7 });
-        let control = |symbol: &'static str| {
-            div()
-                .size(px(20.))
-                .rounded(px(10.))
-                .border_1()
-                .border_color(rgb(if dark { 0x454545 } else { 0xd0d0d0 }))
-                .bg(rgb(if dark { 0x303030 } else { 0xf7f7f7 }))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(14.))
-                .child(symbol)
-        };
+        let theme = Theme::current(cx).clone();
+        let dark = theme.dark_mode;
+        let bg = Rgba::from(Color::rgb(if dark { 0x000000 } else { 0xe8e8e8 }).with_alpha(0.95));
+        let fg = Rgba::from(theme.text);
+        let muted = Rgba::from(theme.disabled_text);
+        let surface = Rgba::from(theme.second_background);
+        let highlight = Rgba::from(theme.alternate_background);
+        // Common Cutefish header; no independent titlebar or controls in the calculator.
+        // The menu trigger is only the local fallback until a persistent native export exists.
         let header = div()
+            .relative()
             .h(px(40.))
             .flex_shrink_0()
-            .flex()
-            .items_center()
-            .px(px(12.))
-            .gap(px(6.))
-            .child(
-                control("×")
-                    .id("close")
-                    .hover(move |s| s.bg(rgb(0xff5f57)))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|s, _, w, cx| s.command(Command::Quit, w, cx))),
-            )
-            .child(
-                control("−")
-                    .id("minimize")
-                    .hover(move |s| s.bg(highlight))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|s, _, w, cx| s.command(Command::Minimize, w, cx))),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(13.))
-                    .child(self.tr("Calculator"))
-                    .on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move()),
-            )
-            .child(
-                div()
-                    .id("menu")
-                    .px(px(8.))
-                    .py(px(4.))
-                    .rounded(px(6.))
-                    .hover(move |s| s.bg(highlight))
-                    .cursor_pointer()
-                    .child("≡")
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.menu = if s.menu.is_some() {
-                            None
-                        } else {
-                            Some(Menu::App)
-                        };
-                        cx.notify();
-                    })),
-            );
+            .child(self.header.clone())
+            .when(!self.window_menu.is_native(), |s| {
+                s.child(
+                    div()
+                        .id("menu")
+                        .occlude()
+                        .absolute()
+                        .top(px(8.))
+                        .right(px(10.))
+                        .px(px(8.))
+                        .py(px(4.))
+                        .rounded(px(6.))
+                        .hover(move |s| s.bg(highlight))
+                        .cursor_pointer()
+                        .child("≡")
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.menu = if s.menu.is_some() { None } else { Some(0) };
+                            cx.notify();
+                        })),
+                )
+            });
         let history = div()
             .id("history")
             .w_full()
@@ -395,7 +469,7 @@ impl Render for CalculatorView {
                                     .text_ellipsis_middle()
                                     .overflow_hidden()
                                     .text_color(muted)
-                                    .text_size(px(12.))
+                                    .text_size(px(theme.font_size() as f32))
                                     .child(entry.clone()),
                             )
                     })),
@@ -441,9 +515,12 @@ impl Render for CalculatorView {
             .size_full()
             .relative()
             .overflow_hidden()
-            .rounded(px(14.))
+            .rounded(px(theme.window_radius as f32))
             .bg(bg)
             .text_color(fg)
+            .when(!theme.font_family.is_empty(), |s| {
+                s.font_family(theme.font_family.clone())
+            })
             .flex()
             .flex_col()
             .on_key_down(cx.listener(Self::key_down))
@@ -453,58 +530,88 @@ impl Render for CalculatorView {
             .child(expression)
             .child(keypad);
         if let Some(menu) = self.menu {
-            let menu_rows: &[Command] = match menu {
-                Menu::App => &[Command::About, Command::Hide, Command::Quit],
-                Menu::Edit => &[Command::Copy, Command::Paste, Command::ClearHistory],
-                Menu::Window => &[Command::Minimize],
+            let (tabs, rows) = {
+                let model = self.window_menu.model().borrow();
+                let tabs = model
+                    .items()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, item)| (i, item.text.clone()))
+                    .collect::<Vec<_>>();
+                let rows = model
+                    .submenu(menu)
+                    .map(|m| {
+                        m.items()
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, item)| item.visible)
+                            .map(|(i, item)| (i, item.text.clone(), item.enabled, item.separator))
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                (tabs, rows)
             };
-            let tabs = div().h(px(28.)).flex().gap(px(3.)).children(
-                [
-                    (Menu::App, "Calculator"),
-                    (Menu::Edit, "Edit"),
-                    (Menu::Window, "Window"),
-                ]
-                .map(|(m, title)| {
+            let tabs = div()
+                .h(px(28.))
+                .flex()
+                .gap(px(3.))
+                .children(tabs.into_iter().map(|(i, title)| {
                     div()
-                        .id(title)
+                        .id(("tab", i))
                         .px(px(5.))
                         .py(px(5.))
                         .rounded(px(4.))
                         .text_size(px(11.))
-                        .when(menu == m, |s| s.bg(highlight))
+                        .when(menu == i, |s| s.bg(highlight))
                         .cursor_pointer()
-                        .child(self.tr(title))
+                        .child(title)
                         .on_click(cx.listener(move |s, _, _, cx| {
-                            s.menu = Some(m);
+                            s.menu = Some(i);
                             cx.notify();
                         }))
-                }),
-            );
-            let rows = div()
-                .flex()
-                .flex_col()
-                .children(menu_rows.iter().copied().map(|cmd| {
-                    let enabled = match cmd {
-                        Command::Copy => !self.calculator.expression().is_empty(),
-                        Command::ClearHistory => !self.calculator.history().is_empty(),
-                        _ => true,
-                    };
+                }));
+            let rows = div().flex().flex_col().children(rows.into_iter().map(
+                |(i, title, enabled, separator)| {
+                    if separator {
+                        return div()
+                            .h(px(8.))
+                            .mx(px(6.))
+                            .flex()
+                            .items_center()
+                            .child(div().h(px(1.)).w_full().bg(highlight))
+                            .into_any_element();
+                    }
                     div()
-                        .id(cmd.message())
+                        .id(("menu-item", i))
                         .h(px(32.))
                         .flex()
                         .items_center()
                         .px(px(10.))
                         .rounded(px(5.))
                         .text_size(px(13.))
-                        .child(self.tr(cmd.message()))
+                        .child(title)
                         .when(!enabled, |s| s.text_color(muted))
                         .when(enabled, |s| {
-                            s.cursor_pointer()
-                                .hover(move |s| s.bg(highlight))
-                                .on_click(cx.listener(move |s, _, w, cx| s.command(cmd, w, cx)))
+                            s.cursor_pointer().hover(move |s| s.bg(highlight)).on_click(
+                                cx.listener(move |s, _, _, cx| {
+                                    let action = s
+                                        .window_menu
+                                        .model()
+                                        .borrow()
+                                        .submenu(menu)
+                                        .and_then(|m| m.item_action(i));
+                                    // Drop the logical model borrow before running any application action.
+                                    s.menu = None;
+                                    if let Some(action) = action {
+                                        action();
+                                    }
+                                    cx.notify();
+                                }),
+                            )
                         })
-                }));
+                        .into_any_element()
+                },
+            ));
             root = root.child(
                 div()
                     .absolute()
@@ -515,6 +622,7 @@ impl Render for CalculatorView {
                     .rounded(px(10.))
                     .bg(surface)
                     .shadow_lg()
+                    .occlude()
                     .child(tabs)
                     .child(rows)
                     .on_mouse_down_out(cx.listener(|s, _, _, cx| {
@@ -572,6 +680,10 @@ pub fn capture(path: &str, dark: bool) {
         std::sync::Arc::new(()),
         gpui_platform::current_headless_renderer,
     );
+    cx.update(|cx| {
+        lawn_toolkit::ui::init(cx);
+        Theme::set_current(if dark { Theme::dark() } else { Theme::light() }, cx);
+    });
     let handle = cx
         .open_window(size(px(WIDTH), px(HEIGHT)), |w, cx| {
             cx.new(|cx| CalculatorView::new(w, cx, Some(dark)))
@@ -603,6 +715,7 @@ mod tests {
     use super::*;
     fn fixture() -> (HeadlessAppContext, AnyWindowHandle) {
         let mut cx = HeadlessAppContext::new(gpui_platform::current_text_system());
+        cx.update(|cx| lawn_toolkit::ui::init(cx));
         let handle = cx
             .open_window(size(px(WIDTH), px(HEIGHT)), |w, cx| {
                 cx.new(|cx| {
@@ -777,16 +890,16 @@ mod tests {
         .unwrap();
         click(&mut cx, h, 252., 20.);
         cx.update_window(h, |v, _, cx| {
-            assert!(v.downcast::<CalculatorView>().unwrap().read(cx).menu == Some(Menu::App));
+            assert!(v.downcast::<CalculatorView>().unwrap().read(cx).menu == Some(0));
         })
         .unwrap();
         // Tab and menu use the same real event dispatch as the keypad.
         click(&mut cx, h, 103., 53.);
         cx.update_window(h, |v, _, cx| {
-            assert!(v.downcast::<CalculatorView>().unwrap().read(cx).menu == Some(Menu::Edit));
+            assert!(v.downcast::<CalculatorView>().unwrap().read(cx).menu == Some(1));
         })
         .unwrap();
-        click(&mut cx, h, 104., 154.);
+        click(&mut cx, h, 104., 162.);
         assert_eq!(state(&mut cx, h).1, 0);
         assert_eq!(state(&mut cx, h).0, "3");
     }

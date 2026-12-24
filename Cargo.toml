@@ -6,11 +6,14 @@ license = "BSD-3-Clause"
 description = "Medusa Calculator, Rust and GPUI Fast port"
 
 [features]
-default = ["gui"]
-gui = ["dep:gpui", "dep:gpui_platform"]
+default = ["gui", "native-main-menu"]
+gui = ["dep:gpui", "dep:gpui_platform", "dep:lawn-toolkit", "dep:async-channel"]
 capture = ["gui", "gpui/test-support", "gpui_platform/test-support"]
+native-main-menu = ["gui", "lawn-toolkit/native-main-menu"]
 
 [dependencies]
+async-channel = { version = "2", optional = true }
+lawn-toolkit = { path = "deps/lawn-toolkit", default-features = false, features = ["gpui-fast", "dbus", "wayland-extensions"], optional = true }
 num-bigint = "0.4"
 num-integer = "0.1"
 num-traits = "0.2"
@@ -25,3 +28,6 @@ required-features = ["gui"]
 [[test]]
 name = "engine"
 path = "tests/rust/engine.rs"
+
+[patch.crates-io]
+gpui-fast-linux = { path = "deps/gpui-fast-linux" }

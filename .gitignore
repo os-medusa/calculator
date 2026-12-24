@@ -6,3 +6,7 @@
 
 /target/
 /payload/
+/deps/lawn-toolkit/
+/deps/lawn-toolkit
+/deps/gpui-fast-linux
+/deps/.native-menu.*

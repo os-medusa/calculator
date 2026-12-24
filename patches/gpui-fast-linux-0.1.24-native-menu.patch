@@ -1,0 +1,542 @@
+--- a/src/fast/mod.rs
++++ b/src/fast/mod.rs
+@@ -27,3 +27,6 @@
+ pub(crate) mod x11_scale;
+ #[cfg(feature = "x11")]
+ pub(crate) mod xim;
++
++#[cfg(feature = "wayland")]
++pub(crate) mod wayland_toplevel_extensions;
+--- a/src/fast/wayland_connection.rs
++++ b/src/fast/wayland_connection.rs
+@@ -38,6 +38,7 @@
+     state: &mut State,
+ ) -> Result<usize, DispatchError> {
+     let dispatched = queue.dispatch_pending(state)?;
++    let dispatched = dispatched.saturating_add(super::wayland_toplevel_extensions::dispatch_pending(connection));
+     match connection.backend().last_error() {
+         Some(error) => Err(DispatchError::Backend(error)),
+         None => Ok(dispatched),
+--- /dev/null
++++ b/src/fast/wayland_toplevel_extensions.rs
+@@ -0,0 +1,413 @@
++//! Lifetime-bound client extensions for actual native Wayland xdg_toplevels.
++//! A guest uses the existing owned connection (no second display, raw pointer
++//! adoption, or new surface role) and its own event queue. The platform drains
++//! guest queues after reading the connection, and releases them before the
++//! native toplevel is destroyed.
++use std::{
++    cell::{Cell, RefCell},
++    collections::BTreeMap,
++    rc::{Rc, Weak},
++};
++
++use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
++use wayland_client::{Connection, Proxy, protocol::wl_surface::WlSurface};
++use wayland_protocols::xdg::shell::client::xdg_toplevel::XdgToplevel;
++
++type Key = (usize, usize);
++type Poll = Rc<RefCell<Box<dyn FnMut() -> usize>>>;
++struct Host {
++    connection: Connection,
++    surface: WlSurface,
++    toplevel: XdgToplevel,
++    resources: RefCell<Vec<Poll>>,
++    alive: Rc<Cell<bool>>,
++    activate: Box<dyn Fn(u32) -> bool>,
++}
++thread_local! {
++    static LIVE: RefCell<BTreeMap<Key, Weak<Host>>> = const { RefCell::new(BTreeMap::new()) };
++}
++/// A weak handle to a resource owned by the native toplevel, not the application.
++/// Once the window is destroyed the handle stops resolving.
++pub struct WaylandToplevelExtension<T> {
++    resource: Weak<RefCell<Option<T>>>,
++    alive: Weak<Cell<bool>>,
++}
++impl<T> WaylandToplevelExtension<T> {
++    pub fn with_mut<R>(&self, f: impl FnOnce(&mut T) -> R) -> Option<R> {
++        if !self.alive.upgrade()?.get() {
++            return None;
++        }
++        let resource = self.resource.upgrade()?;
++        let mut resource = resource.try_borrow_mut().ok()?;
++        resource.as_mut().map(f)
++    }
++}
++
++fn find_host(window: &(impl HasWindowHandle + HasDisplayHandle)) -> Option<(Key, Rc<Host>)> {
++    let (RawDisplayHandle::Wayland(d), RawWindowHandle::Wayland(w)) = (
++        window.display_handle().ok()?.as_raw(),
++        window.window_handle().ok()?.as_raw(),
++    ) else {
++        return None;
++    };
++    let key = (d.display.as_ptr() as usize, w.surface.as_ptr() as usize);
++    let host = LIVE.with(|live| live.borrow().get(&key).and_then(Weak::upgrade))?;
++    host.alive.get().then_some((key, host))
++}
++
++/// Record a compositor-supplied input serial from an actual extension menu
++/// activation on the keyboard-focused toplevel. This does not synthesize
++/// keyboard/pointer input or grant a serial; Wayland still verifies it.
++/// Protocols where zero denotes absence must not call this with zero.
++pub fn note_wayland_toplevel_activation(
++    window: &(impl HasWindowHandle + HasDisplayHandle),
++    serial: u32,
++) -> bool {
++    serial != 0 && find_host(window).is_some_and(|(_, host)| (host.activate)(serial))
++}
++/// Attach an extension to a live GPUI native xdg_toplevel. Returns None for
++/// an unsupported window or compositor capability. The factory must only
++/// create extension objects, not destroy or reassign the role of either
++/// supplied object. Dispatch is nonblocking and is called on the UI thread;
++/// callbacks should queue application actions rather than reenter native
++/// window teardown. No window/display pointer is adopted from the caller.
++pub fn attach_wayland_toplevel_extension<T: 'static>(
++    window: &(impl HasWindowHandle + HasDisplayHandle),
++    setup: impl FnOnce(&Connection, &WlSurface, &XdgToplevel) -> anyhow::Result<Option<T>>,
++    mut dispatch: impl FnMut(&mut T) -> anyhow::Result<usize> + 'static,
++) -> anyhow::Result<Option<WaylandToplevelExtension<T>>> {
++    let Some((key, host)) = find_host(window) else {
++        return Ok(None);
++    };
++    if !host.surface.is_alive() || !host.toplevel.is_alive() {
++        return Ok(None);
++    }
++    let Some(value) = setup(&host.connection, &host.surface, &host.toplevel)? else {
++        return Ok(None);
++    };
++    // The setup may drive a registry roundtrip. Recheck ownership before storing.
++    if !LIVE.with(|live| {
++        live.borrow()
++            .get(&key)
++            .and_then(Weak::upgrade)
++            .is_some_and(|v| Rc::ptr_eq(&v, &host))
++    }) {
++        return Ok(None);
++    }
++    let resource = Rc::new(RefCell::new(Some(value)));
++    let weak = Rc::downgrade(&resource);
++    host.resources
++        .borrow_mut()
++        .push(Rc::new(RefCell::new(Box::new(move || {
++            let Ok(mut slot) = resource.try_borrow_mut() else {
++                return 0;
++            };
++            let Some(value) = slot.as_mut() else {
++                return 0;
++            };
++            match dispatch(value) {
++                Ok(count) => count,
++                Err(error) => {
++                    log::warn!("Wayland toplevel extension disabled: {error:#}");
++                    // Queue resources are destroyed, not retried in a busy loop.
++                    *slot = None;
++                    0
++                }
++            }
++        }))));
++    Ok(Some(WaylandToplevelExtension {
++        resource: weak,
++        alive: Rc::downgrade(&host.alive),
++    }))
++}
++
++/// The actual WaylandWindow owns this registration, not a caller's raw handles.
++pub(crate) struct ToplevelExtensions {
++    key: Option<Key>,
++    host: Option<Rc<Host>>,
++}
++impl ToplevelExtensions {
++    pub(crate) fn for_window(
++        surface: &WlSurface,
++        toplevel: Option<&XdgToplevel>,
++        client: &crate::linux::WaylandClientStatePtr,
++    ) -> Self {
++        let client = client.clone();
++        let focused_surface = surface.clone();
++        Self::new(surface, toplevel, move |serial| {
++            let Some(client) = client.try_get_client() else {
++                return false;
++            };
++            let mut state = client.borrow_mut();
++            if !state
++                .keyboard_focused_window
++                .as_ref()
++                .is_some_and(|window| window.surface() == focused_surface)
++            {
++                return false;
++            }
++            // Only the activation/selection context changes; never fabricate a
++            // KeyPress or MousePress serial used by popup grabs or window moves.
++            state.serial_tracker.latest_press = Some(crate::linux::wayland::serial::Press {
++                serial: crate::linux::wayland::serial::Serial(serial),
++                focused_surface: Some(focused_surface.clone()),
++            });
++            true
++        })
++    }
++    fn new(
++        surface: &WlSurface,
++        toplevel: Option<&XdgToplevel>,
++        activate: impl Fn(u32) -> bool + 'static,
++    ) -> Self {
++        let (Some(backend), Some(toplevel)) = (surface.backend().upgrade(), toplevel) else {
++            return Self {
++                key: None,
++                host: None,
++            };
++        };
++        let key = (
++            backend.display_ptr() as usize,
++            surface.id().as_ptr() as usize,
++        );
++        let host = Rc::new(Host {
++            connection: Connection::from_backend(backend),
++            surface: surface.clone(),
++            toplevel: toplevel.clone(),
++            resources: RefCell::new(Vec::new()),
++            alive: Rc::new(Cell::new(true)),
++            activate: Box::new(activate),
++        });
++        LIVE.with(|live| live.borrow_mut().insert(key, Rc::downgrade(&host)));
++        Self {
++            key: Some(key),
++            host: Some(host),
++        }
++    }
++    /// Called before destroying native Wayland objects.
++    pub(crate) fn close(&mut self) {
++        if let Some(key) = self.key.take() {
++            LIVE.with(|live| {
++                live.borrow_mut().remove(&key);
++            });
++        }
++        if let Some(host) = self.host.take() {
++            host.alive.set(false);
++            host.resources.borrow_mut().clear();
++        }
++    }
++}
++impl Drop for ToplevelExtensions {
++    fn drop(&mut self) {
++        self.close();
++    }
++}
++
++/// Drain only resources for this exact connection. Never hold the registry or
++/// native window state's RefCell across an application-provided callback.
++pub(crate) fn dispatch_pending(connection: &Connection) -> usize {
++    let display = connection.backend().display_ptr() as usize;
++    let hosts = LIVE.with(|live| {
++        live.borrow()
++            .iter()
++            .filter(|((d, _), _)| *d == display)
++            .filter_map(|(_, h)| h.upgrade())
++            .collect::<Vec<_>>()
++    });
++    let mut dispatched = 0usize;
++    for host in hosts {
++        let callbacks = host.resources.borrow().clone();
++        for callback in callbacks {
++            if !host.alive.get() {
++                break;
++            }
++            if let Ok(mut poll) = callback.try_borrow_mut() {
++                dispatched = dispatched.saturating_add(poll());
++            }
++        }
++    }
++    dispatched
++}
++
++#[cfg(test)]
++mod tests {
++    use super::{
++        ToplevelExtensions, attach_wayland_toplevel_extension, note_wayland_toplevel_activation,
++    };
++    use calloop::EventLoop;
++    use raw_window_handle::{
++        DisplayHandle, HandleError, WaylandDisplayHandle, WaylandWindowHandle, WindowHandle,
++    };
++    use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
++    use std::{cell::Cell, rc::Rc};
++    use std::{io::Write, os::unix::net::UnixStream, ptr::NonNull, time::Duration};
++    use wayland_client::protocol::wl_surface::WlSurface;
++    use wayland_client::{Connection, Proxy};
++    use wayland_client::{
++        Dispatch, EventQueue, QueueHandle,
++        protocol::{wl_callback, wl_compositor, wl_registry},
++    };
++    use wayland_protocols::xdg::shell::client::xdg_toplevel::XdgToplevel;
++    use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_wm_base};
++    struct Main;
++    wayland_client::delegate_noop!(Main: ignore wl_registry::WlRegistry);
++    wayland_client::delegate_noop!(Main: ignore wl_compositor::WlCompositor);
++    wayland_client::delegate_noop!(Main: ignore WlSurface);
++    wayland_client::delegate_noop!(Main: ignore xdg_wm_base::XdgWmBase);
++    wayland_client::delegate_noop!(Main: ignore xdg_surface::XdgSurface);
++    wayland_client::delegate_noop!(Main: ignore XdgToplevel);
++
++    struct Native<'a> {
++        connection: &'a Connection,
++        surface: &'a WlSurface,
++    }
++    impl HasWindowHandle for Native<'_> {
++        fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
++            let ptr =
++                NonNull::new(self.surface.id().as_ptr().cast()).ok_or(HandleError::Unavailable)?;
++            Ok(unsafe {
++                WindowHandle::borrow_raw(RawWindowHandle::Wayland(WaylandWindowHandle::new(ptr)))
++            })
++        }
++    }
++    impl HasDisplayHandle for Native<'_> {
++        fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
++            let ptr = NonNull::new(self.connection.backend().display_ptr().cast())
++                .ok_or(HandleError::Unavailable)?;
++            Ok(unsafe {
++                DisplayHandle::borrow_raw(RawDisplayHandle::Wayland(WaylandDisplayHandle::new(ptr)))
++            })
++        }
++    }
++    struct GuestState(Rc<Cell<usize>>);
++    impl Dispatch<wl_callback::WlCallback, ()> for GuestState {
++        fn event(
++            s: &mut Self,
++            _: &wl_callback::WlCallback,
++            event: wl_callback::Event,
++            _: &(),
++            _: &Connection,
++            _: &QueueHandle<Self>,
++        ) {
++            if !matches!(event, wl_callback::Event::Done { .. }) {
++                return;
++            }
++            s.0.set(s.0.get() + 1);
++        }
++    }
++    struct Guest {
++        queue: EventQueue<GuestState>,
++        state: GuestState,
++        dropped: Rc<Cell<bool>>,
++    }
++    impl Drop for Guest {
++        fn drop(&mut self) {
++            self.dropped.set(true);
++        }
++    }
++    #[test]
++    fn guest_only_wire_event_and_owned_lifetime() {
++        let (socket, mut server) = UnixStream::pair().unwrap();
++        let connection = Connection::from_socket(socket).unwrap();
++        let queue = connection.new_event_queue::<Main>();
++        let qh = queue.handle();
++        let registry = connection.display().get_registry(&qh, ());
++        // The fake endpoint receives genuine client requests. No host devices,
++        // second event loop or compositor privilege is involved.
++        let compositor: wl_compositor::WlCompositor = registry.bind(1, 4, &qh, ());
++        let shell: xdg_wm_base::XdgWmBase = registry.bind(2, 1, &qh, ());
++        let surface = compositor.create_surface(&qh, ());
++        let xdg = shell.get_xdg_surface(&surface, &qh, ());
++        let toplevel = xdg.get_toplevel(&qh, ());
++        let last = Rc::new(Cell::new(0));
++        let record = last.clone();
++        let mut owner = ToplevelExtensions::new(&surface, Some(&toplevel), move |serial| {
++            record.set(serial);
++            true
++        });
++        let native = Native {
++            connection: &connection,
++            surface: &surface,
++        };
++        let not_registered = compositor.create_surface(&qh, ());
++        let wrong = Native {
++            connection: &connection,
++            surface: &not_registered,
++        };
++        assert!(
++            attach_wayland_toplevel_extension(&wrong, |_, _, _| Ok(Some(())), |_| Ok(0))
++                .unwrap()
++                .is_none()
++        );
++        let seen = Rc::new(Cell::new(0));
++        let dropped = Rc::new(Cell::new(false));
++        let callback_id = Rc::new(Cell::new(0));
++        let handle = attach_wayland_toplevel_extension(
++            &native,
++            |conn, s, t| {
++                assert_eq!(s.id(), surface.id());
++                assert_eq!(t.id(), toplevel.id());
++                assert_eq!(
++                    conn.backend().display_ptr(),
++                    connection.backend().display_ptr()
++                );
++                let guest = conn.new_event_queue::<GuestState>();
++                let callback = conn.display().sync(&guest.handle(), ());
++                callback_id.set(callback.id().protocol_id());
++                Ok(Some(Guest {
++                    queue: guest,
++                    state: GuestState(seen.clone()),
++                    dropped: dropped.clone(),
++                }))
++            },
++            |g| Ok(g.queue.dispatch_pending(&mut g.state)?),
++        )
++        .unwrap()
++        .unwrap();
++        assert!(handle.with_mut(|_| ()).is_some());
++        connection.flush().unwrap();
++        let words = [callback_id.get(), 12u32 << 16, 73];
++        server
++            .write_all(
++                &words
++                    .into_iter()
++                    .flat_map(u32::to_ne_bytes)
++                    .collect::<Vec<_>>(),
++            )
++            .unwrap();
++        let mut event_loop = EventLoop::<()>::try_new().unwrap();
++        super::super::wayland_connection::insert_source(
++            &event_loop.handle(),
++            connection.clone(),
++            queue,
++            Main,
++        )
++        .unwrap();
++        for _ in 0..30 {
++            event_loop
++                .dispatch(Duration::from_millis(10), &mut ())
++                .unwrap();
++            if seen.get() == 1 {
++                break;
++            }
++        }
++        assert_eq!(
++            seen.get(),
++            1,
++            "a guest-only event must wake the existing native event loop"
++        );
++        assert!(!note_wayland_toplevel_activation(&native, 0));
++        assert!(!note_wayland_toplevel_activation(&wrong, 77));
++        assert!(note_wayland_toplevel_activation(&native, 77));
++        assert_eq!(last.get(), 77);
++        owner.close();
++        assert!(!note_wayland_toplevel_activation(&native, 78));
++        assert!(dropped.get());
++        assert!(handle.with_mut(|_| ()).is_none());
++        assert!(
++            attach_wayland_toplevel_extension(&native, |_, _, _| Ok(Some(())), |_| Ok(0))
++                .unwrap()
++                .is_none()
++        );
++    }
++}
+--- a/src/gpui_platform_linux.rs
++++ b/src/gpui_platform_linux.rs
+@@ -4,3 +4,6 @@
+ mod linux;
+ 
+ pub use linux::{current_platform, linux_platform};
++
++#[cfg(feature = "wayland")]
++pub use fast::wayland_toplevel_extensions::{attach_wayland_toplevel_extension, note_wayland_toplevel_activation, WaylandToplevelExtension};
+--- a/src/linux/wayland/client.rs
++++ b/src/linux/wayland/client.rs
+@@ -362,7 +362,7 @@
+ }
+ 
+ pub(crate) struct WaylandClientState {
+-    serial_tracker: SerialTracker,
++    pub(crate) serial_tracker: SerialTracker,
+     globals: Globals,
+     pub(super) gpu_context: GpuContext,
+     pub(super) compositor_gpu: Option<CompositorGpuHint>,
+@@ -411,7 +411,7 @@
+     enter_token: Option<()>,
+     button_pressed: Option<MouseButton>,
+     mouse_focused_window: Option<WaylandWindowStatePtr>,
+-    keyboard_focused_window: Option<WaylandWindowStatePtr>,
++    pub(crate) keyboard_focused_window: Option<WaylandWindowStatePtr>,
+     loop_handle: LoopHandle<'static, ()>,
+     cursor_style: Option<CursorStyle>,
+     cursor_hidden_window: Option<WaylandWindowStatePtr>,
+@@ -607,7 +607,7 @@
+     }
+ 
+     /// Returns the client, or `None` if it was dropped, for example by a switch to headless mode.
+-    pub(super) fn try_get_client(&self) -> Option<Rc<RefCell<WaylandClientState>>> {
++    pub(crate) fn try_get_client(&self) -> Option<Rc<RefCell<WaylandClientState>>> {
+         self.0.upgrade()
+     }
+ 
+--- a/src/linux/wayland/serial.rs
++++ b/src/linux/wayland/serial.rs
+@@ -11,7 +11,7 @@
+ }
+ 
+ #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+-pub(crate) struct Serial(u32);
++pub(crate) struct Serial(pub(crate) u32);
+ 
+ impl Serial {
+     pub(super) fn as_raw(self) -> u32 {
+@@ -36,16 +36,16 @@
+ }
+ 
+ #[derive(Debug)]
+-struct Press {
+-    serial: Serial,
+-    focused_surface: Option<wl_surface::WlSurface>,
++pub(crate) struct Press {
++    pub(crate) serial: Serial,
++    pub(crate) focused_surface: Option<wl_surface::WlSurface>,
+ }
+ 
+ #[derive(Debug)]
+ /// Helper for tracking of different serial kinds.
+ pub(crate) struct SerialTracker {
+     serials: FxHashMap<SerialKind, Serial>,
+-    latest_press: Option<Press>,
++    pub(crate) latest_press: Option<Press>,
+ }
+ 
+ impl SerialTracker {
+--- a/src/linux/wayland/window.rs
++++ b/src/linux/wayland/window.rs
+@@ -121,6 +121,7 @@
+     /// mustn't outlive the window, which a display mode switch relies on.
+     pub(crate) renderer: Option<WgpuRenderer>,
+     pub(crate) fast_composition: crate::fast::composition::wayland::Composition,
++    fast_toplevel_extensions: crate::fast::wayland_toplevel_extensions::ToplevelExtensions,
+     bounds: Bounds<Pixels>,
+     scale: f32,
+     input_handler: Option<PlatformInputHandler>,
+@@ -653,6 +654,7 @@
+         }
+ 
+         Ok(Self {
++            fast_toplevel_extensions: crate::fast::wayland_toplevel_extensions::ToplevelExtensions::for_window(&surface, surface_state.toplevel(), &client),
+             fast_composition: crate::fast::composition::wayland::Composition::new(
+                 &globals,
+                 &client,
+@@ -803,6 +805,7 @@
+ 
+         let client = state.client.clone();
+ 
++        crate::fast::wayland_toplevel_extensions::ToplevelExtensions::close(&mut state.fast_toplevel_extensions);
+         crate::fast::composition::wayland::Composition::destroy(&state.fast_composition);
+         state.renderer.take();
+ 
+--- a/src/linux/wayland.rs
++++ b/src/linux/wayland.rs
+@@ -4,7 +4,7 @@
+ mod cursor;
+ mod display;
+ mod popup;
+-mod serial;
++pub(crate) mod serial;
+ pub(crate) mod window;
+ 
+ /// Contains Types for configuring layer_shell surfaces.

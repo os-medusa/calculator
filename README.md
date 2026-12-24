@@ -1,48 +1,53 @@
-# Calculator (Rust / GPUI Fast)
+# Calculator – native Lawn integration preview
 
-The first standalone Lawn application for Medusa OS, ported from the
-[Cutefish Calculator at 64108a8](https://github.com/os-medusa/calculator/tree/64108a808b11a234a04659680d50d75433e0e6fc).
-The stable C++ implementation remains on `main` while this branch is tested.
+This topic branch follows the original Cutefish architecture. The earlier
+standalone Rust port remains in `feature/gpui-port` and the stable C++ main
+and official Bundle release pipeline are unchanged.
 
-- Native Wayland (and X11 fallback), GPUI Fast 0.1.24.
-- Exact decimal arithmetic, 160 significant-digit precision, 1000-digit
-  integer range, percentage semantics and history.
-- Circular keypad with original SVG symbols, keyboard and clipboard.
-- Light/dark platform appearance and compositor-backed window blur.
-- 23 existing translation catalogs embedded; same executable and desktop ID.
+- Shared Lawn Toolkit Application, WindowSpec, WindowHeader, Menu,
+  AppearanceWatcher and original Cutefish Wayland main-menu v1 protocol.
+- A single menu model is attached to the active native xdg_toplevel;
+  unsupported compositors get the same menu in the window.
+- Calculator-specific arithmetic and keypad remain Rust application code.
+- No changes to the Cutefish compositor or protocol definitions.
 
-## Build on Arch / Medusa
+## Build
+
+The Toolkit repository is private; clone access is required. The integration
+does not vendor its code into the public Calculator repository. GPUI Fast
+0.1.24 is pinned and the Linux backend carries one reviewed experimental
+patch for lifetime-bound native extensions, sourced from
+https://github.com/fakelog/gpui-fast/commit/26ff8d3f78a470cebac51f03b97b091d0f6fc6ae.
+The Toolkit revision is pinned separately.
+
+On Arch/Medusa, install Rust, the GPUI Linux development dependencies,
+git/curl/patch, and the usual Mesa/Vulkan runtime. Then:
 
 ```sh
-sudo pacman -S --needed rust base-devel pkgconf wayland libxkbcommon libxkbcommon-x11 libxcb libx11 fontconfig freetype2 mesa vulkan-icd-loader
+./scripts/prepare-native-deps.sh
 cargo build --locked --release
 cargo run --locked --release
 ```
 
-Install to a staging directory (no root required):
+The prepared dependencies are ignored by Git. No system installation or
+privileged service is required. The script does not overwrite existing work.
+
+## Test
 
 ```sh
-DESTDIR="$PWD/payload" PREFIX=/usr ./scripts/install-rust.sh
-./payload/usr/bin/cutefish-calculator
-```
-
-The old Bundle release repository is not changed by this branch. Native
-staging retains the executable, desktop entry and BSD license. The branch CI
-packages and verifies a test Calculator.bundle using Bundle main, without
-publishing a release; see [port status](docs/port-status.md).
-
-## Verify
-
-```sh
-cargo test --locked --no-default-features
 cargo test --locked --features capture
 cargo run --locked --features capture -- --capture /tmp/calculator-light.png
 cargo run --locked --features capture -- --capture /tmp/calculator-dark.png --dark
 ```
 
-Capture uses actual GPUI rendering with a headless WGPU renderer, not a
-mockup. No custom compositor, native renderer fork or framework modifications.
+Native smoke checks: focus Calculator then another app; check the top bar
+menu follows focus; Copy/Paste, Clear History, enable/disable states, close
+and reopen; verify no stale menus. The native protocol filter is optional
+on non-Cutefish compositors and X11. No desktop or sandbox permissions are
+broadened. The appearance service can be absent inside Bundle; standard
+platform color scheme remains the fallback.
 
-## License
+This private-dependency integration branch is not connected to the public
+release workflow. See [port status](docs/port-status.md).
 
-BSD-3-Clause; see [LICENSE](LICENSE). Original Reion Wong notices retained.
+BSD-3-Clause; original author notices retained.
